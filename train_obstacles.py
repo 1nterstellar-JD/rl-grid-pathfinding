@@ -1,7 +1,3 @@
-"""
-DQN 随机障碍物训练脚本
-"""
-
 import numpy as np
 import os
 import torch
@@ -10,75 +6,75 @@ from agent_DQN import DQNAgent
 
 
 def get_combined_state(env, pos=None):
-    """
-    组合状态: [x_norm, y_norm, ...flattened_grid (0/1)...]
-    维度: 2 + width*height
-    """
     if pos is None:
         pos = env.agent_pos
 
-    # 归一化坐标
-    norm_x = pos[0] / env.height
-    norm_y = pos[1] / env.width
+    local_grid = env.get_local_grid(pos, view_size=5)
 
-    # 包含整个地图信息 (0=Empty/Start/Goal, 1=Obstacle)
-    # 我们不仅需要知道哪里有障碍物，还需要知道整个布局
-    grid_flat = np.zeros(env.width * env.height, dtype=np.float32)
+    dy = (env.goal[0] - pos[0]) / env.height
+    dx = (env.goal[1] - pos[1]) / env.width
 
-    for x in range(env.height):
-        for y in range(env.width):
-            if (x, y) in env.obstacles:
-                index = x * env.width + y
-                grid_flat[index] = 1.0
+    goal_vec = np.array([dy, dx], dtype=np.float32)
 
-    return np.array([norm_x, norm_y] + grid_flat.tolist(), dtype=np.float32)
+    return np.concatenate((local_grid, goal_vec))
 
 
-def train_random_obstacles():
+import argparse
+
+
+def train_random_obstacles(resume=False, n_episodes=4000):
     print("=" * 70)
-    print("DQN 随机障碍物训练 (Full Grid)")
+    print("DQN 随机障碍物训练 (Full Grid 5x5 View)")
     print("=" * 70)
 
     width = 10
     height = 10
     env = GridEnvironment(width=width, height=height)
 
-    # State dim = 2 (pos) + 100 (grid) = 102
-    state_dim = 2 + width * height
+    state_dim = 27
 
-    # 2. 创建智能体
     agent = DQNAgent(
         state_dim=state_dim,
         n_actions=4,
-        hidden_dims=[256, 128],  # 增大网络以处理Grid输入
-        learning_rate=0.0005,  # 稍微降低学习率
+        hidden_dims=[128, 64],
+        learning_rate=0.0001,
         discount_factor=0.99,
         epsilon=1.0,
         epsilon_min=0.1,
-        epsilon_decay=0.998,
+        epsilon_decay=0.9995,
         buffer_size=50000,
+        target_update_freq=50,
         batch_size=64,
-        target_update_freq=50,  # 甚至可以更低频率
         grid_size=(width, height),
         use_one_hot=False,
     )
+
+    save_path = "checkpoints/dqn_random_obstacles.pth"
+    start_episode = 0
+
+    if resume and os.path.exists(save_path):
+        print(f"Loading checkpoint from {save_path}...")
+        agent.load(save_path)
+        start_episode = agent.training_stats["episodes"]
+        print(f"Resuming from episode {start_episode}")
+    elif resume:
+        print(f"Checkpoint {save_path} not found. Starting from scratch.")
 
     print(f"\n智能体配置: {agent}")
 
     if not os.path.exists("checkpoints"):
         os.makedirs("checkpoints")
 
-    # 3. 训练循环
     print("\n" + "=" * 70)
-    print("开始训练...")
+    print(f"开始训练 (Episodes {start_episode} -> {start_episode + n_episodes})...")
     print("=" * 70)
 
-    n_episodes = 4000
     max_steps = 200
 
-    for episode in range(n_episodes):
-        env.generate_random_obstacles(density=0.2)
+    for episode_idx in range(n_episodes):
+        episode = start_episode + episode_idx
 
+        env.generate_random_obstacles(density=0.2)
         state_pos = env.reset()
         state = get_combined_state(env, state_pos)
 
@@ -93,7 +89,8 @@ def train_random_obstacles():
 
             agent.store_transition(state, action, reward, next_state, done)
 
-            loss = agent.learn()
+            if step % 4 == 0:
+                loss = agent.learn()
 
             episode_reward += reward
             state = next_state
@@ -117,17 +114,18 @@ def train_random_obstacles():
                 f"Loss={stats.get('avg_loss_last_100', 0):.4f}"
             )
 
+        if (episode + 1) % 500 == 0:
+            agent.save(save_path)
+
     print("\n训练完成！")
-    save_path = "checkpoints/dqn_random_obstacles.pth"
     agent.save(save_path)
 
-    # 5. 验证演示
     print("\n" + "=" * 70)
     print("验证演示 (新随机地图)")
     print("=" * 70)
 
     test_agent = DQNAgent(
-        state_dim=state_dim, n_actions=4, hidden_dims=[256, 128], use_one_hot=False
+        state_dim=state_dim, n_actions=4, hidden_dims=[128, 64], use_one_hot=False
     )
     test_agent.load(save_path)
 
@@ -141,7 +139,10 @@ def train_random_obstacles():
         path = [state_pos]
 
         for step in range(30):
-            action = test_agent.choose_action(state, training=False)
+            valid_actions = env.get_valid_actions()
+            action = test_agent.choose_action(
+                state, valid_actions=valid_actions, training=False
+            )
             next_pos, reward, done, info = env.step(action)
             next_state = get_combined_state(env, next_pos)
 
@@ -152,8 +153,18 @@ def train_random_obstacles():
                 print("\n到达终点！")
                 break
             state = next_state
+
+        print("\n最终路径:")
+        env.render(path=path)
         print("")
 
 
 if __name__ == "__main__":
-    train_random_obstacles()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume", action="store_true", help="Resume from checkpoint")
+    parser.add_argument(
+        "--episodes", type=int, default=4000, help="Number of episodes to train"
+    )
+    args = parser.parse_args()
+
+    train_random_obstacles(resume=args.resume, n_episodes=args.episodes)
