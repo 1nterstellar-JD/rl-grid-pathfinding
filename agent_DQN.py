@@ -15,20 +15,44 @@ class QNetwork(nn.Module):
     ):
         super(QNetwork, self).__init__()
 
+        # Feature extraction layers
         layers = []
         prev_dim = state_dim
-
-        for hidden_dim in hidden_dims:
+        for hidden_dim in hidden_dims[
+            :-1
+        ]:  # Use all but the last hidden dim for shared features
             layers.append(nn.Linear(prev_dim, hidden_dim))
             layers.append(nn.ReLU())
             prev_dim = hidden_dim
 
-        layers.append(nn.Linear(prev_dim, action_dim))
+        self.feature_layer = nn.Sequential(*layers)
 
-        self.network = nn.Sequential(*layers)
+        last_hidden_dim = hidden_dims[-1]
+
+        # Value stream
+        self.value_stream = nn.Sequential(
+            nn.Linear(prev_dim, last_hidden_dim),
+            nn.ReLU(),
+            nn.Linear(last_hidden_dim, 1),
+        )
+
+        # Advantage stream
+        self.advantage_stream = nn.Sequential(
+            nn.Linear(prev_dim, last_hidden_dim),
+            nn.ReLU(),
+            nn.Linear(last_hidden_dim, action_dim),
+        )
 
     def forward(self, state: torch.Tensor) -> torch.Tensor:
-        return self.network(state)
+        features = self.feature_layer(state)
+
+        values = self.value_stream(features)
+        advantages = self.advantage_stream(features)
+
+        # Q(s,a) = V(s) + (A(s,a) - mean(A(s,a)))
+        q_values = values + (advantages - advantages.mean(dim=1, keepdim=True))
+
+        return q_values
 
 
 class ReplayBuffer:

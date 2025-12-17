@@ -43,6 +43,7 @@ class GridEnvironment:
         self.n_states = width * height
 
         self.agent_pos = None
+        self.last_action = None
 
         self.grid = self._create_grid()
 
@@ -80,6 +81,7 @@ class GridEnvironment:
     def reset(self) -> Tuple[int, int]:
         self.agent_pos = self.start
         self.steps = 0
+        self.last_action = None
         return self.agent_pos
 
     def step(self, action: int) -> Tuple[Tuple[int, int], float, bool, dict]:
@@ -121,6 +123,11 @@ class GridEnvironment:
 
         reward = -0.01 + shaping
 
+        # Reward for momentum (keeping the same direction)
+        if self.last_action is not None and action == self.last_action:
+            reward += 0.002
+
+        self.last_action = action
         info["event"] = "move"
 
         return self.agent_pos, reward, False, info

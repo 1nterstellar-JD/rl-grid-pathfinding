@@ -16,7 +16,12 @@ def get_combined_state(env, pos=None):
 
     goal_vec = np.array([dy, dx], dtype=np.float32)
 
-    return np.concatenate((local_grid, goal_vec))
+    # Add last action to state (one-hot encoding)
+    last_action_vec = np.zeros(4, dtype=np.float32)
+    if env.last_action is not None:
+        last_action_vec[env.last_action] = 1.0
+
+    return np.concatenate((local_grid, goal_vec, last_action_vec))
 
 
 import argparse
@@ -31,7 +36,7 @@ def train_random_obstacles(resume=False, n_episodes=4000):
     height = 10
     env = GridEnvironment(width=width, height=height)
 
-    state_dim = 27
+    state_dim = 31
 
     agent = DQNAgent(
         state_dim=state_dim,
